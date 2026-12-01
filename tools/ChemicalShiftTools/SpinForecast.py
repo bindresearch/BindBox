@@ -506,6 +506,10 @@ class SpinForecast():
                     self.dataframe_peaklist = self.dataframe_peaklist.drop_nulls(subset=columns_stripped[0])
 
                     # setting empty values to 999
+
+                    self.dataframe_peaklist = self.fill_empty_with_sentinel(self.dataframe_peaklist)
+
+
                     self.dataframe_peaklist= self.dataframe_peaklist.fill_null(999.000)
                     self.dataframe_peaklist= self.dataframe_peaklist.fill_nan(999.000)
                     self.dataframe_peaklist = self.dataframe_peaklist.with_columns(
@@ -515,6 +519,11 @@ class SpinForecast():
                         .name.keep()
                     )
                     self.dataframe_peaklist= self.dataframe_peaklist.fill_nan(999.000)
+                    self.dataframe_peaklist= self.dataframe_peaklist.fill_null(999.000)
+
+                    
+                    
+        
 
                     st.subheader('Loaded chemical shifts:')
                     st.session_state.df_peaklist = self.dataframe_peaklist
@@ -577,6 +586,28 @@ class SpinForecast():
                 st.session_state.report_peaklist_error = False
 
 
+    
+    def fill_empty_with_sentinel(self, df: pl.DataFrame, sentinel: float = 999.0,
+                                first_col: int = 1) -> pl.DataFrame:
+        exprs = []
+        for c in df.columns[first_col:]:
+            dtype = df.schema[c]
+            if dtype == pl.Utf8:
+                # Empty, whitespace-only and null cells -> sentinel text
+                exprs.append(
+                    pl.when(pl.col(c).str.strip_chars().fill_null("") == "")
+                    .then(pl.lit(f"{sentinel:.3f}"))
+                    .otherwise(pl.col(c))
+                    .alias(c)
+                )
+            elif dtype.is_float():
+                # Floats can't hold empty strings; replace nulls and NaN
+                exprs.append(pl.col(c).fill_nan(None).fill_null(sentinel).alias(c))
+            elif dtype.is_integer():
+                exprs.append(pl.col(c).fill_null(int(sentinel)).alias(c))
+        return df.with_columns(exprs)
+    
+    
     def read_nef_file(self):
         """
         Reading a CCPN style nef file to be used as a peaklist for SpinForecast to perform predictions on
