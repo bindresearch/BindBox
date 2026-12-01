@@ -8,6 +8,8 @@ import darkdetect
 from pathlib import Path
 import re
 import json
+import csv
+from collections import Counter
 from io import StringIO
 import pynmrstar
 from scipy.stats import gaussian_kde
@@ -70,7 +72,7 @@ class SpinForecast():
 
         # Add logo to the sidebar
         st.logo('./bind-logo-alpha.svg', size="large", link="https://bindresearch.org", icon_image='./bind-logo-alpha.svg')
-        
+
         
         st.subheader('Sequence and conditions')
 
@@ -168,7 +170,7 @@ class SpinForecast():
         Create a dataframe of the predicted values
         """
 
-        dataframe = pl.DataFrame(schema={"residue number":str, "amino acid": str, "N": float, "C": float, "CA": float, "CB": float, "H":float, "HA": float, "HB": float})
+        dataframe = pl.DataFrame(schema={"residue number":str, "amino acid": str, "N": float, "C": float, "CA": float, "CB": float, "H":float})
         for residue, residue_dict in shift_dict.items():
             if(residue_dict == {}):
                 continue
@@ -183,7 +185,7 @@ class SpinForecast():
                     residue_list.append(None)
 
             from copy import deepcopy
-            df = pl.DataFrame([residue_list], schema={"residue number":str, "amino acid": str, "N": float, "C": float, "CA": float, "CB": float, "H":float, "HA": float, "HB": float}, orient='row')
+            df = pl.DataFrame([residue_list], schema={"residue number":str, "amino acid": str, "N": float, "C": float, "CA": float, "CB": float, "H":float}, orient='row')
             dataframe = pl.concat([deepcopy(dataframe), df], how='vertical')
 
         return dataframe
@@ -284,7 +286,7 @@ class SpinForecast():
         fig.update_layout(xaxis = dict(title=xlabel, autorange='reversed'))
         fig.update_layout(yaxis = dict(title=ylabel, autorange='reversed'))
             
-        st.plotly_chart(fig, use_container_width=True, config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
+        st.plotly_chart(fig, width='stretch', config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
 
 
 
@@ -312,16 +314,70 @@ class SpinForecast():
         fig.update_layout(xaxis = dict(title=xlabel, autorange='reversed'))
         fig.update_layout(yaxis = dict(title=ylabel, autorange='reversed'))
             
-        st.plotly_chart(fig, use_container_width=True, config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
+        st.plotly_chart(fig, width='stretch', config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
 
+    def trim_top_left(self, text: str, delimiter: str = ",") -> str:
+        rows = list(csv.reader(StringIO(text), delimiter=delimiter))
+
+        def blank(row):
+            return not any(cell.strip() for cell in row)
+
+        # Remove blank rows at the top
+        while rows and blank(rows[0]):
+            rows.pop(0)
+        if not rows:
+            raise ValueError("The file contains no data.")
+
+        # Pad ragged rows so columns line up
+        width = max(len(r) for r in rows)
+        rows = [r + [""] * (width - len(r)) for r in rows]
+
+        # Find the first column that has anything in it
+        first = next(
+            (i for i in range(width) if any(r[i].strip() for r in rows)),
+            None,
+        )
+        if first is None:
+            raise ValueError("The file contains no data.")
+
+        rows = [r[first:] for r in rows]
+
+        out = StringIO()
+        csv.writer(out, delimiter=delimiter, lineterminator="\n").writerows(rows)
+        return out.getvalue()
+
+    CANDIDATES = {",": "comma", "\t": "tab", ";": "semicolon", "|": "pipe"}
+
+    def detect_delimiter(self, text: str, sample_rows: int = 50):
+        CANDIDATES = {",": "comma", "\t": "tab", ";": "semicolon", "|": "pipe"}
+        lines = [l for l in text.splitlines() if l.strip()][:sample_rows]
+        if not lines:
+            return None
+
+        best, best_score = None, 0
+        for d in CANDIDATES:
+            # Use csv so quoted delimiters aren't counted
+            counts = [len(r) - 1 for r in csv.reader(StringIO("\n".join(lines)), delimiter=d)]
+            if not counts or max(counts) == 0:
+                continue
+            mode, freq = Counter(counts).most_common(1)[0]
+            if mode == 0:
+                continue
+            # Score: how many rows agree on the column count, weighted by column count
+            score = (freq / len(counts)) * mode
+            if score > best_score:
+                best, best_score = d, score
+        return best
 
     def add_assignment_probabilities(self):
         """
         Add the functionality for users to input a peaklist and use this for probabilistic assignments
         """
 
-        help_message = '''The peaklist should be in tabular format (.tab/.list), csv or nef (CCPN) format. For NEF (CCPN) uploads, SpinForecast will read the chemical shifts stored under the name "nef_chemical_shift_list_default" in the .nef file. Column headings for chemical shift columns in csv or tab/list format should be one of the following: H, N, CO, C, CO(i-1), C(i-1), CA, CA(i-1), CB,CB(i-1), HA, HB, N(i-1), N(i+1). Columns with other headings will be ignored.\n
-        e.g., (for .tab/.list):\n
+            
+
+        help_message = '''The peaklist should be in tabular format (.tab/.txt/.tsv), csv or nef (CCPN) format. For NEF (CCPN) uploads, SpinForecast will read the chemical shifts stored under the name "nef_chemical_shift_list_default" in the .nef file. Column headings for chemical shift columns in csv or tab/list format should be one of the following: H, N, CO, C, CO(i-1), C(i-1), CA, CA(i-1), CB,CB(i-1), N(i-1), N(i+1). Columns with other headings will be ignored.\n
+        e.g., (for .tab/.txt/.tsv):\n
         peak_name\tH\tN\tCA\tCA(i-1)\n
         \t1H-N\t8.314\t125.242\t52.348\t62.085\n
         \t2H-N\t8.450\t121.893\t56.297\t53.459\n
@@ -331,7 +387,9 @@ class SpinForecast():
         2H-N,8.450,121.893,56.297,53.459\n
         \n
         '''
-        self.uploaded_file = st.file_uploader('Load peaklist:', type=['tab','csv','list','nef'], help=help_message)
+        self.uploaded_file = st.file_uploader('Load peaklist:', type=['tab','csv','nef', 'txt', 'tsv'], help=help_message)
+        
+        st.markdown('Peaklist examples in accepted file formats are provided at https://github.com/bindresearch/BindBox/releases/tag/v1.1')
         st.markdown('*Note that loading a peaklist will reset the table below and all undownloaded manual edits to the peaklist will be lost.')
 
         if "df_peaklist" not in st.session_state or self.uploaded_file is None:
@@ -354,47 +412,137 @@ class SpinForecast():
 
         if self.uploaded_file is not None:
                 error = False
+                raw = self.uploaded_file.getvalue()
+                if len(raw) == 0:
+                    error=True
+                    st.error(body = f'The peaklist file appears to be empty',icon="🚨")
+                                                
+                text = raw.decode()
+                if not text.strip():
+                    error=True
+                    st.error(body = f'The peaklist file appears to be empty',icon="🚨")
+                
                 filetype = Path(self.uploaded_file.name).suffix
+                separator = self.detect_delimiter(text)
+                if(separator==None):
+                    error=True
+                    st.error(body = f'The separator for the file could not be found. Make sure that the supplied peaklist is saved as a comma separated values or tab separated values file. Also make sure the file has more than 1 column.',icon="🚨")                       
+
                 if(filetype == '.csv'):
-                    self.dataframe_peaklist = pl.read_csv(self.uploaded_file)
-                    # setting empty values to 999
-                    self.dataframe_peaklist= self.dataframe_peaklist.fill_null(999.000)
+                    try:
+                        if(error==False):  
+                            trimmed = self.trim_top_left(text, delimiter=separator)                  
+                            self.dataframe_peaklist = pl.read_csv(StringIO(trimmed), separator=separator)
+                            # setting empty values to 999
+                            self.dataframe_peaklist= self.dataframe_peaklist.fill_null(999.000)
+                    except:
+                        error=True
+                        st.error(body = f'The csv peaklist file was not read correctly, please ensure it has the correct format (by comparing to the demo peaklists) and try again. ',icon="🚨")
+                                                
 
-                elif(filetype == '.tab' or filetype == '.list'):
-                    text = self.uploaded_file.getvalue().decode()
 
-                    # Replacing arbitrary whitespace with a single tab (to allow for incorrectly formatted peaklist)
-                    cleaned = re.sub(r"[ \t]+", "\t", text)
-                    buffer = StringIO(cleaned)
-                    self.dataframe_peaklist = pl.read_csv(buffer, separator="\t", truncate_ragged_lines=True)
-                    # setting empty values to 999
-                    self.dataframe_peaklist= self.dataframe_peaklist.fill_null(999.000)
+                elif(filetype == '.tab' or filetype == '.txt' or filetype=='.tsv'):
+                    try:                   
+                            
+                        if(error==False):
+                            # Strip spaces around tabs and at line edges, but keep each tab as its own delimiter
+                            trimmed = self.trim_top_left(text, delimiter=separator) 
+                            cleaned = re.sub(r"[ ]*\t[ ]*", "\t", trimmed)       # trim spaces adjacent to tabs
+                            cleaned = re.sub(r"(?m)^[ ]+|[ ]+$", "", cleaned)  # trim leading/trailing spaces per line
+                            
+                            buffer = StringIO(cleaned)
+                            self.dataframe_peaklist = pl.read_csv(buffer, separator=separator, truncate_ragged_lines=True)
+                        
+                    except:
+                        error=True
+                        st.error(body = f'The tab delimited (.tsv/.tab/.txt) peaklist file was not read correctly, please ensure it has the correct format (by comparing to the demo peaklists) and try again. ',icon="🚨")
+                                                      
 
                 elif(filetype == '.nef'):
                     self.dataframe_peaklist, error = self.read_nef_file()
+                    if(error==True):
+                        st.error(body = f'The nef peaklist file was not read correctly, please ensure it has the correct format and try again. The nef peaklist should contain a section containing nef_chemical_shift_list_default.',icon="🚨")
+                        
 
                 else:
                     error = True
-                    st.error(body = f'The peaklist file was not read correctly, please ensure it has the correct format and try again.',icon="🚨")
+                    st.error(body = f'The peaklist file is not of the correct type (.csv/.tsv/.txt/.tab/.nef) to be read in correctly, please ensure it has the correct format and try again.',icon="🚨")
 
                 if(error==False):
                     columns = self.dataframe_peaklist.columns
                     columns_stripped = []
+                    columns_removed = []
+                    list_of_accepted_columns = ['H', 'N', 'CO', 'C', 'CO(i-1)', 'C(i-1)', 'CA', 'CA(i-1)', 'CB','CB(i-1)', 'N(i-1)', 'N(i+1)']
+                            
                     for i, column in enumerate(columns):
+                        # ensuring naming consistency with the expected headings
+                        col = column.strip()
+                        col = col.replace('ppm', '')
+                        col = col.replace('I', 'i')
+                        col = col.replace('Ca', 'CA')
+                        col = col.replace('Co', 'CO')
+                        col = col.replace('Cb', 'CB')
+                        col = col.replace('h', 'H')
+                        col = col.replace('c', 'C')
+                        col = col.replace('n', 'N')
                         if(i==0):
-                            columns_stripped.append(column)
-                        elif(column in ['H', 'N', 'CO', 'C', 'CO(i-1)', 'C(i-1)', 'CA', 'CA(i-1)', 'CB','CB(i-1)', 'HA', 'HB', 'N(i-1)', 'N(i+1)']):
-                            columns_stripped.append(column)
+                            if(col not in list_of_accepted_columns):
+                                columns_stripped.append(column)
+                            else:
+                                st.error(body = f'The first column of the data is a chemical shift column rather than a column detailing the arbitrary name given to each spin-system. Please update the peaklist so the first column is the spin-system name to ensure the program works correctly.',icon="🚨")
+                                
+                        elif(col in list_of_accepted_columns):
+                            columns_stripped.append(col)
+                            self.dataframe_peaklist = self.dataframe_peaklist.rename({column: col})
+                        else:
+                            columns_removed.append(column)
                         
                     self.dataframe_peaklist = self.dataframe_peaklist.select(columns_stripped)
+
+                    self.dataframe_peaklist = self.dataframe_peaklist.unique(subset=columns_stripped[0], keep="first", maintain_order=True)
+
+                    
+                    # Remove rows with None values for the initial column 
+                    self.dataframe_peaklist = self.dataframe_peaklist.drop_nulls(subset=columns_stripped[0])
+
+                    # setting empty values to 999
+                    self.dataframe_peaklist= self.dataframe_peaklist.fill_null(999.000)
+                    self.dataframe_peaklist= self.dataframe_peaklist.fill_nan(999.000)
+                    self.dataframe_peaklist = self.dataframe_peaklist.with_columns(
+                        pl.when(pl.col(pl.Float64).is_infinite())
+                        .then(float("nan"))
+                        .otherwise(pl.col(pl.Float64))
+                        .name.keep()
+                    )
+                    self.dataframe_peaklist= self.dataframe_peaklist.fill_nan(999.000)
+
                     st.subheader('Loaded chemical shifts:')
                     st.session_state.df_peaklist = self.dataframe_peaklist
+                    if(len(columns_removed)>0):
+                        st.error(body = f'The following columns of the supplied peaklist were not read in as they are not currently supported: ' + str(columns_removed),icon="🚨")
+                    if(len(columns_stripped)==1):
+                        st.error(body = f'The supplied peaklist appears to have no column headings matching the expected [H, N, CO, C, CO(i-1), C(i-1), CA, CA(i-1), CB,CB(i-1), N(i-1), N(i+1)]',icon="🚨")
+                                                
+                    if(len(self.dataframe_peaklist[columns_stripped[0]].to_list())==0):
+                        st.error(body = f'The supplied peaklist appears to have column headings but no supplied rows/chemical shifts',icon="🚨")
+
+                    cols = self.dataframe_peaklist.columns[1:]
+                    ok = self.dataframe_peaklist.select(
+                        [
+                            pl.col(c).cast(pl.Utf8).str.strip_chars().cast(pl.Float64, strict=False).is_not_null()
+                            | pl.col(c).is_null()
+                            for c in cols
+                        ]
+                    ).to_numpy().all()
+                    if(ok == False):
+                        st.error(body = f'The supplied peaklist appears to contain values in chemical shift columns which are not floats for at least 1 row. Please check the peaklist before continuing. Individual rows can be deleted from the table if required.',icon="🚨")
+                        
 
         self.placeholder2 = st.empty()
         if(len(list(st.session_state.df_peaklist)) > 1):
             self.editable_table = self.placeholder2.data_editor(st.session_state.df_peaklist, num_rows= "dynamic", column_config=column_config)
 
-            st.markdown('Missing values in the peaklist are denoted 999 in the table')
+            st.markdown('Missing values in the peaklist are denoted 999 in the table. If there are multiple spin-system rows with the exactly same name, only the first will be loaded.')
 
             st.markdown('')
 
@@ -408,6 +556,9 @@ class SpinForecast():
                 self.column_checkboxes.append(col.checkbox(label=columns[j+1], value=True))
 
             st.markdown('Note: it can be better to omit amide proton chemical shifts (H) from the assignment prediction calculations as their high pH and temperature dependence cannot always be accurately corrected using the temperature and pH correction factors.')
+
+            st.markdown("**Referencing**")
+            st.markdown("SpinForecast relies on correctly referenced chemical shifts to perform accurately. Relying on default spectrometer offsets (such as O1P, O2P, O3P for Bruker spectrometers) will reduce the accuracy of SpinForecast predictions. If a significant proportion of assignments are out-of-distribution, the protein may have residual structure, or the chemical shifts may require a referencing correction. Consider checking the referencing using DSS or other referencing methods.")
 
             st.markdown('Add a referencing correction (if required) for each atom:')
             dictionary = {}
@@ -698,13 +849,18 @@ class SpinForecast():
             peak_values = []
             for k in indexes:
                 try:
-                    reference_correction = self.reference_df.iloc[0][k-1]
+                    reference_correction = self.reference_df.iloc[0,k-1]
                     reference_correction = float(reference_correction)
                 except:
                     # reference factor was not loaded correctly
                     st.error(body = f'One of the referencing corrections is not a valid number, please fix this and try again.',icon="🚨")
                     return
-                peak_values.append(row[k]+reference_correction)
+                try:
+                    # peak_values.append(row[k]+reference_correction)
+                    peak_values.append(float(row[k])+float(reference_correction))
+                except:
+                    st.error(body = f'The value ' + str(row[k]) +' for peak/spin-system ' + str(row[0]) + ' was not a valid float, please fix this and try again.',icon="🚨")
+                    return
             peaks.append(peak_values)
 
         probabilities = {}
@@ -735,10 +891,19 @@ class SpinForecast():
 
             probs = probabilities[peak_name]
             possibilities = []
-            for key, val in probs.items():
-                if(val>0.01):
-                    # If the likelihood is larger than 0.01 then these values are included in the list of possible assignments
-                    possibilities.append([key,val])
+
+            sorted_items = sorted(probs.items(), key=lambda kv: kv[1], reverse=True)
+            possibilities, cumulative = [], 0.0
+            for key, val in sorted_items:
+                possibilities.append([key,val])
+                cumulative += val
+                if cumulative >= 0.99:
+                    # Total set probability is now over 99 percent
+                    break
+            # for key, val in probs.items():
+            #     if(val>0.01):
+            #         # If the likelihood is larger than 0.01 then these values are included in the list of possible assignments
+            #         possibilities.append([key,val])
 
 
             names = []
@@ -777,8 +942,8 @@ class SpinForecast():
                         hi = max(hi, x + 1e-6)
                         
                         x_clamped = float(np.clip(x, lo, hi))
-                        result, _ = quad(kdes[set_member[0]][atom], lo, x_clamped, limit=400)
-                        norm, _  = quad(kdes[set_member[0]][atom], lo, hi, limit=400)
+                        result, _ = quad(lambda t: kdes[set_member[0]][atom](t)[0], lo, x_clamped, limit=400)
+                        norm, _  = quad(lambda t: kdes[set_member[0]][atom](t)[0], lo, hi, limit=400)
                         
                         if norm < 1e-300:
                             return 0.0 if x < (lo + hi) / 2 else 1.0
@@ -956,7 +1121,7 @@ class SpinForecast():
         fig.update_layout(yaxis = dict(title='Number of assignments',tickmode='linear', tick0=0, dtick=1))
         fig.update_layout(barmode='overlay',bargap=0)
 
-        st.plotly_chart(fig, use_container_width=True, config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
+        st.plotly_chart(fig, width='stretch', config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
             
 
 
@@ -998,7 +1163,7 @@ class SpinForecast():
         else:
             fig.update_layout(title={'text': 'Peaks assigned to the selected residue with probability above the set threshold', 'x': 0.5, 'xanchor': 'center', 'font': {'size':15}})
 
-        st.plotly_chart(fig, use_container_width=True, config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
+        st.plotly_chart(fig, width='stretch', config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
     
 
 
@@ -1021,7 +1186,7 @@ class SpinForecast():
             keys = sorted_values
         except:
             pass
-        self.peak_choice = st.selectbox("Select peak:", keys)
+        self.peak_choice = st.selectbox("Select peak/spin-system:", keys)
         names = []
         likelihoods = []
         
@@ -1058,7 +1223,7 @@ class SpinForecast():
         if('out of distribution' in self.peak_choice):
             fig.update_layout(title={'text': 'Out of distribution error (results not trustworthy)', 'x': 0.5, 'xanchor': 'center', 'font': {'size':30}})
             
-        st.plotly_chart(fig, use_container_width=True, config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
+        st.plotly_chart(fig, width='stretch', config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
     
         st.markdown('*This set of predictions excludes predictions with a posterior probability less than 0.01 (1%)')
 
@@ -1105,7 +1270,7 @@ class SpinForecast():
         fig.update_layout(xaxis=dict(showgrid=False, zeroline=False, showticklabels=False, visible=False), yaxis=dict(showgrid=False, zeroline=False, showticklabels=False, visible=False), margin=dict(l=0, r=0, t=0, b=0), height=150)
 
     
-        st.plotly_chart(fig, use_container_width=False, config={"displayModeBar": False})
+        st.plotly_chart(fig, width='content', config={"displayModeBar": False})
         
         # Creating a table showing the per-atom evidence for the predictions made
         table_titles = ['Prediction']
