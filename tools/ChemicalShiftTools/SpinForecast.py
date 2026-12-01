@@ -177,7 +177,7 @@ class SpinForecast():
             residue_list = []
             residue_list.append(residue[0]+int(self.sequence_numbering_offset))
             residue_list.append(residue[1])
-            order = ['N', 'C', 'CA', 'CB', 'H', 'HA', 'HB']
+            order = ['N', 'C', 'CA', 'CB', 'H']
             for atom in order:
                 try:
                     residue_list.append(residue_dict[atom])
@@ -1054,6 +1054,9 @@ class SpinForecast():
             # Saving the predictions to the streamlit session
             st.session_state.possible_assignments[peak_name] = possibilities
             st.session_state.possible_assignments_atom_confidence[peak_name] = atom_score
+
+            # allow the output to be saved
+            st.session_state.assignment_output = self.create_output()
         
 
     def plot_predicted_per_residue_assignments(self):
@@ -1168,8 +1171,39 @@ class SpinForecast():
 
 
 
-        
+    def create_output(self):
+        """
+        Create a dataframe of results which a user can download
+        """
 
+        keys = list(st.session_state.possible_assignments.keys())
+        order = {"100% probability": 0, ">75% probability": 1, ">50% probability": 2, "<50% probability": 3,"out of distribution detection": 4}
+        try:
+            sorted_values = sorted(keys, key=lambda x: order[x.split('(')[1].split(')')[0]])
+            keys = sorted_values
+        except:
+            pass
+        names = []
+        likelihoods = []
+
+        output_dataframe =  pl.DataFrame(schema={"spin-system":str, "most likely candidate assignment":str, "most likely candidate probability":float, "candidate list": str})
+
+        for key in keys:
+            candidates = st.session_state.assignment_report[key]['names']
+            likelihoods = st.session_state.assignment_report[key]['likelihoods']
+            # find index of max likelihood
+            max_index = np.argmax(np.array(likelihoods))
+            max_candidate = candidates[max_index]
+            max_likelihood = round(likelihoods[max_index], 3)
+            candidate_list = {}
+            for c, candidate in enumerate(candidates):
+                candidate_list[candidate] = round(likelihoods[c], 3)
+            candidate_list = str(candidate_list)
+            row = pl.DataFrame({"spin-system": key, "most likely candidate assignment": max_candidate, "most likely candidate probability": float(max_likelihood), "candidate list": candidate_list})
+            output_dataframe = output_dataframe.extend(row)
+
+
+        return output_dataframe
 
     def plot_predicted_assignments(self):
         """
@@ -1189,7 +1223,18 @@ class SpinForecast():
         self.peak_choice = st.selectbox("Select peak/spin-system:", keys)
         names = []
         likelihoods = []
-        
+
+
+
+        if("assignment_output" in st.session_state):
+            st.download_button(
+                            label="Download Results",
+                            data= st.session_state.assignment_output.write_csv().encode("utf-8"),
+                            file_name="assignment_output.csv",
+                            mime="text/csv",
+                            icon=":material/download:",
+                        )
+
     
 
         set_of_predictions = st.session_state.assignment_report[self.peak_choice]['set of predictions']
@@ -1226,7 +1271,6 @@ class SpinForecast():
         st.plotly_chart(fig, width='stretch', config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})
     
         st.markdown('*This set of predictions excludes predictions with a posterior probability less than 0.01 (1%)')
-
 
         st.subheader('Out of distribution tests')
         st.markdown('SpinForecast predictions should be used only as a guide to aid assignment and should be combined with other methods for validation. Peaks can sometimes be outside of the distribution of disordered residues in the BMRB.')
