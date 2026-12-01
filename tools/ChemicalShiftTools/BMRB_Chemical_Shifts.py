@@ -54,7 +54,17 @@ class bmrb_dashboard():
         self.data_disordered_corrected = self.data_disordered_corrected.drop('potenci predicted')
 
 
-        
+        # Temperature and pH corrected data to pH 7.0 and a temperature of 298K (terminal residues omitted)
+        data_disordered_corrected_referenced = self.read_data('./Shifts_Disordered_Corrected_Referenced/')
+        data_disordered_corrected_referenced = self.cast_datatypes(data_disordered_corrected_referenced)
+        self.data_disordered_corrected_referenced = data_disordered_corrected_referenced.with_columns(pl.lit('Disordered residues (corrected+referenced)').alias('Dataset'))
+        self.data_disordered_corrected_referenced = self.data_disordered_corrected_referenced.with_columns((pl.col('chemical shifts (ppm)')-pl.col('referencing offset (ppm)')).alias('chemical shifts (ppm)'))
+        self.data_disordered_corrected_referenced = self.data_disordered_corrected_referenced.drop('correction addition')
+        self.data_disordered_corrected_referenced = self.data_disordered_corrected_referenced.drop('potenci predicted')
+        self.data_disordered_corrected_referenced = self.data_disordered_corrected_referenced.drop('referencing offset (ppm)')
+        self.data_disordered_corrected_referenced = self.data_disordered_corrected_referenced.drop('mean BMRB shifts (ppm)')
+        self.data_disordered_corrected_referenced = self.data_disordered_corrected_referenced.drop('standard deviation BMRB shifts (ppm)')
+
 
         data_all = self.read_data('./Shifts_All/')
         self.data_all = data_all.with_columns(pl.lit('All residues').alias('Dataset'))
@@ -79,8 +89,8 @@ class bmrb_dashboard():
             if(fig != None):
                 fig_aa = self.plot_amino_acid(dataframe)
                 col1, col2 = st.columns([3,1], vertical_alignment="center")
-                col1.plotly_chart(fig, use_container_width=True, config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})        
-                col2.plotly_chart(fig_aa, config = {'displayModeBar': False}, use_container_width=True)
+                col1.plotly_chart(fig, width='stretch', config={"toImageButtonOptions": {"format": "svg","height": 600,"width": 800,"scale": 1}})        
+                col2.plotly_chart(fig_aa, config = {'displayModeBar': False}, width='stretch')
                 self.add_download_button(dataframe)
 
             # Add referencing information to the BMRB
@@ -278,6 +288,8 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
         self.show_disordered = st.sidebar.checkbox("Disordered residues", value=True, help=help_disordered)
         help_disordered_corrected = """These chemical shifts are from solution state measurements and have been pH and temperature adjusted to pH=7.0, temperature=298K using pH and temperature corrections in POTENCI (Frans Mulder lab - https://doi.org/10.1007/s10858-018-0166-5). Note that this dataset contains only chemical shifts obtained in the following conditions: pH=1-14, temperature=273-330K, ionic strength=0-1M, pressure= 1 atm. N and C terminal residues are also omitted."""
         self.show_disordered_corrected = st.sidebar.checkbox("Disordered residues (pH/temperature corrected)", value=False, help=help_disordered_corrected)
+        help_disordered_corrected_referenced = """These chemical shifts are from solution state measurements and have been pH and temperature adjusted to pH=7.0, temperature=298K followed by the application of a referencing correction. The reference correction was determined using the referencing method in the SpinForecast manuscript (https://tools.bindresearch.org/bindbox/SpinForecast). Temperature and pH corrections are applied using the method in POTENCI (Frans Mulder lab - https://doi.org/10.1007/s10858-018-0166-5). Note that this dataset contains only chemical shifts obtained in the following conditions: pH=1-14, temperature=273-330K, ionic strength=0-1M, pressure= 1 atm. N and C terminal residues are also omitted. """
+        self.show_disordered_corrected_referenced = st.sidebar.checkbox("Disordered residues (pH/temperature corrected + referenced)", value=False, help=help_disordered_corrected_referenced)
         self.show_all = st.sidebar.checkbox("All residues")
         help_structured = """Structured residues are residues not classed as disordered by our definition and excludes residues from proteins described as disordered by the author in the BMRB entry (under physical state). Residues proteins classified as having a denatured physical state are also omitted."""
         self.show_structured = st.sidebar.checkbox("Structured residues", help=help_structured)
@@ -290,7 +302,7 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
             if(self.filter_by_preceding):
                 self.preceding_residue = st.sidebar.selectbox("Preceding residue:", self.residues)
                 if(self.overlays == 'Individual amino acid/atom' or self.overlays == 'Individual amino acid/atom 2D'):
-                    show_array = [self.show_disordered, self.show_disordered_corrected, self.show_all, self.show_structured]
+                    show_array = [self.show_disordered, self.show_disordered_corrected, self.show_disordered_corrected_referenced, self.show_all, self.show_structured]
                     if(show_array.count(True)==1):
                         self.overlay_preceding = st.sidebar.checkbox("Overlay all preceding residues")
                         count += 1
@@ -302,7 +314,7 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
             if(self.filter_by_following):
                 self.following_residue = st.sidebar.selectbox("Following residue:", self.residues)
                 if(self.overlays == 'Individual amino acid/atom' or self.overlays == 'Individual amino acid/atom 2D'):
-                    show_array = [self.show_disordered, self.show_disordered_corrected, self.show_all, self.show_structured]
+                    show_array = [self.show_disordered, self.show_disordered_corrected, self.show_disordered_corrected_referenced, self.show_all, self.show_structured]
                     if(show_array.count(True)==1):
                         self.overlay_following = st.sidebar.checkbox("Overlay all following residues")
                         count+=1
@@ -569,6 +581,8 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
             dataframe = self.data_disordered
         elif(structure == 'disordered (corrected)'):
             dataframe = self.data_disordered_corrected
+        elif(structure == 'disordered (corrected+referenced)'):
+            dataframe = self.data_disordered_corrected_referenced
         elif(structure == 'all'):
             dataframe = self.data_all
         else:
@@ -690,13 +704,15 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
         then plot this.
         """
 
-        if(self.show_disordered and not self.show_all and not self.show_structured and not self.show_disordered_corrected):
+        if(self.show_disordered and not self.show_all and not self.show_structured and not self.show_disordered_corrected and not self.show_disordered_corrected_referenced):
             structure = 'disordered'
-        elif(self.show_disordered_corrected and not self.show_disordered and not self.show_disordered and not self.show_structured):
+        elif(self.show_disordered_corrected and not self.show_disordered and not self.show_disordered and not self.show_structured and not self.show_disordered_corrected_referenced):
             structure = 'disordered (corrected)'
-        elif(self.show_all and not self.show_disordered and not self.show_structured and not self.show_disordered_corrected):
+        elif(self.show_disordered_corrected_referenced and not self.show_disordered and not self.show_disordered and not self.show_structured and not self.show_disordered_corrected):
+                structure = 'disordered (corrected+referenced)'
+        elif(self.show_all and not self.show_disordered and not self.show_structured and not self.show_disordered_corrected and not self.show_disordered_corrected):
             structure = 'all'
-        elif(self.show_structured and not self.show_disordered and not self.show_all and not self.show_disordered_corrected):
+        elif(self.show_structured and not self.show_disordered and not self.show_all and not self.show_disordered_corrected and not self.show_disordered_corrected):
             structure = 'structured'
         else:
             # Return a warning to say that only one option for "Residues to plot" can be selected while the data selection is XXX
@@ -741,13 +757,15 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
         then plot this.
         """
 
-        if(self.show_disordered and not self.show_all and not self.show_structured and not self.show_disordered_corrected):
+        if(self.show_disordered and not self.show_all and not self.show_structured and not self.show_disordered_corrected and not self.show_disordered_corrected_referenced):
             structure = 'disordered'
-        elif(self.show_disordered_corrected and not self.show_disordered and not self.show_structured and not self.show_all):
+        elif(self.show_disordered_corrected and not self.show_disordered and not self.show_structured and not self.show_all and not self.show_disordered_corrected_referenced):
             structure = 'disordered (corrected)'
-        elif(self.show_all and not self.show_disordered and not self.show_structured and not self.show_disordered_corrected):
+        elif(self.show_disordered_corrected_referenced and not self.show_disordered and not self.show_structured and not self.show_all and not self.show_disordered and not self.show_disordered_corrected):
+            structure = 'disordered (corrected+referenced)'
+        elif(self.show_all and not self.show_disordered and not self.show_structured and not self.show_disordered_corrected and not self.show_disordered_corrected and not self.show_disordered_corrected_referenced):
             structure = 'all'
-        elif(self.show_structured and not self.show_disordered and not self.show_all and not self.show_disordered_corrected):
+        elif(self.show_structured and not self.show_disordered and not self.show_all and not self.show_disordered_corrected and not self.show_disordered_corrected and not self.show_disordered_corrected_referenced):
             structure = 'structured'
         else:
             # Return a warning to say that only one option for "Residues to plot" can be selected while the data selection is XXX
@@ -831,13 +849,15 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
         then plot this.
         """
 
-        if(self.show_disordered and not self.show_all and not self.show_structured and not self.show_disordered_corrected):
+        if(self.show_disordered and not self.show_all and not self.show_structured and not self.show_disordered_corrected and not self.show_disordered_corrected_referenced):
             structure = 'disordered'
-        elif(self.show_disordered_corrected and not self.show_disordered and not self.show_structured and not self.show_all):
+        elif(self.show_disordered_corrected and not self.show_disordered and not self.show_structured and not self.show_all and not self.show_disordered_corrected_referenced):
             structure = 'disordered (corrected)'
-        elif(self.show_all and not self.show_disordered and not self.show_structured and not self.show_disordered_corrected):
+        elif(self.show_disordered_corrected_referenced and not self.show_disordered and not self.show_structured and not self.show_all and not self.show_disordered_corrected):
+            structure = 'disordered (corrected+referenced)'
+        elif(self.show_all and not self.show_disordered and not self.show_structured and not self.show_disordered_corrected and not self.show_disordered_corrected_referenced):
             structure = 'all'
-        elif(self.show_structured and not self.show_disordered and not self.show_all and not self.show_disordered_corrected):
+        elif(self.show_structured and not self.show_disordered and not self.show_all and not self.show_disordered_corrected and not self.show_disordered_corrected_referenced):
             structure = 'structured'
         else:
             if(self.overlays == 'Individual amino acid/atom'):
@@ -901,10 +921,11 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
         dataframe_all = self.get_filtered_data(structure='all', atom=self.atom, residue=self.residue)
         dataframe_dis = self.get_filtered_data(structure='disordered', atom=self.atom, residue=self.residue)
         dataframe_dis_corrected = self.get_filtered_data(structure='disordered (corrected)', atom=self.atom, residue=self.residue)
+        dataframe_dis_corrected_referenced = self.get_filtered_data(structure='disordered (corrected+referenced)', atom=self.atom, residue=self.residue)
         dataframe_struct = self.get_filtered_data(structure='structured', atom=self.atom, residue=self.residue)
-        df_combined = pl.concat([dataframe_all, dataframe_dis, dataframe_struct, dataframe_dis_corrected], how='vertical')
+        df_combined = pl.concat([dataframe_all, dataframe_dis, dataframe_struct, dataframe_dis_corrected, dataframe_dis_corrected_referenced], how='vertical')
         df_combined = df_combined.with_columns(pl.concat_str([pl.col("Dataset"),pl.lit(": amino acid="),pl.col("residue")]).alias("Group"))
-        values = df_combined.select("residue").unique().collect().to_series().to_numpy()
+        # values = df_combined.select("residue").unique().collect().to_series().to_numpy()
         color_map = color_dictionary
         flag='residue'
 
@@ -919,6 +940,8 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
             residues_to_plot.append('Disordered residues')
         if(self.show_disordered_corrected):
             residues_to_plot.append('Disordered residues (corrected)')
+        if(self.show_disordered_corrected_referenced):
+            residues_to_plot.append('Disordered residues (corrected+referenced)')
         if(self.show_all):
             residues_to_plot.append('All residues')
         if(self.show_structured):
@@ -1452,6 +1475,8 @@ TYR 175.49651  57.82427  38.76184 121.43652   8.05749   4.51123   2.91782'''
                 if(self.show_all):
                     n1+=1
                 if(self.show_disordered_corrected):
+                    n1+=1
+                if(self.show_disordered_corrected_referenced):
                     n1+=1
                 if(self.show_structured):
                     n1+=1
